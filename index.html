@@ -767,6 +767,15 @@ function enemyShoot(e,TG){ TG=TG||mpLT(); const eg=EGUN[e.gun], D=DIFF[S.diff]; 
 function throwObj(type,x,y,z,vx,vy,vz,fuse,owner){ const m=new THREE.Mesh(sphG,owner==='boss'?bmat(0xff5a3c):type==='flash'?mat(0xe8e8e8):mat(0x4a5a2a)); m.scale.setScalar(0.07); m.position.set(x,y,z); scene.add(m); let ring=null;
   if(owner==='boss'){ ring=new THREE.Mesh(new THREE.RingGeometry(3.8,4,40),bmat(0xff3b30,0.7)); ring.rotation.x=-Math.PI/2; ring.visible=false; scene.add(ring); }
   throws.push({type,x,y,z,vx,vy,vz,fuse,owner,m,ring}); }
+/* can a monster walk straight from (x0,z0) to (x1,z1)? stops 0.45 m short, so a target pressed against a machine still counts */
+function walkClear(x0,z0,x1,z1){ const dx=x1-x0, dz=z1-z0, D=Math.hypot(dx,dz), L=D-0.45; if(L<=0)return true; const ux=dx/D, uz=dz/D, n=Math.ceil(L/0.08);
+  for(let k=1;k<=n;k++){ const s=Math.min(L,k*0.08), c=cellOf(x0+ux*s,z0+uz*s); if(c<0||navBlock[c])return false; } return true; }
+/* move a monster one step: straight if free, else slide along x or z, else ease back to its cell centre (never wedged on a corner) */
+function monStep(e,mvx,mvz,step){ const ok=(x,z)=>{ const c=cellOf(x,z); return c>=0&&!navBlock[c]; }, nx=e.x+mvx*step, nz=e.z+mvz*step;
+  if(ok(nx,nz)){ e.x=nx; e.z=nz; return true; }
+  const c0=cellOf(e.x,e.z); if(c0<0||navBlock[c0]){ const c2=nearestFree(c0); if(c2>=0){ e.x=cellX(c2); e.z=cellZ(c2); } return false; }
+  if(Math.abs(mvx)>0.05&&ok(nx,e.z)){ e.x=nx; return true; } if(Math.abs(mvz)>0.05&&ok(e.x,nz)){ e.z=nz; return true; }
+  const ax=cellX(c0)-e.x, az=cellZ(c0)-e.z, al=Math.hypot(ax,az); if(al>0.02){ const s=Math.min(al,step); e.x+=ax/al*s; e.z+=az/al*s; return true; } return false; }
 function moveToward(e,c){ const ax=cellX(c)-e.x, az=cellZ(c)-e.z, al=Math.hypot(ax,az); return al>1e-4?[ax/al,az/al]:[0,0]; }
 function updEnemies(dt){ const D=DIFF[S.diff], fight=S.phase==='fight'; mpLT(); if(MP.on&&MP.host)mpRT();
   for(let i=enemies.length-1;i>=0;i--){ const e=enemies[i];
@@ -1740,7 +1749,7 @@ function updMonsters(dt){ let budget=3; const TH=mpTH(), pA=TH.alive, ph=TH.h;
     else if(e.recT>0){ faceP=e.sees; }
     else if(e.state==='chase'){ spd=e.swung?hxPostSpd(e):e.speed; faceP=e.sees;
       if(e.sees&&d<e.MT.range*0.9){ if(e.cd<=0&&pA){ e.atk=0.45; e.cd=e.MT.cd; } }
-      else if(e.sees&&d<3){ mvx=dx/d; mvz=dz/d; }
+      else if(e.sees&&d<3&&walkClear(e.x,e.z,TH.x,TH.z)){ mvx=dx/d; mvz=dz/d; }
       else { const c=nearestFree(cellOf(e.x,e.z)); if(c>=0&&TH.df[c]>=0){ const n=stepDown(c,TH.df); if(n!==c){ const v=moveToward(e,n); mvx=v[0]; mvz=v[1]; } else if(e.sees){ mvx=dx/d; mvz=dz/d; } } } }
     else if(e.homing&&pA){ const c=nearestFree(cellOf(e.x,e.z)); if(c>=0&&TH.df[c]>=0){ const n=stepDown(c,TH.df); if(n!==c){ const v=moveToward(e,n); mvx=v[0]; mvz=v[1]; } } spd=e.speed*0.6; }
     else { if(e.arrived&&e.state!=='patrol'){ e.searchT-=dt; if(e.searchT<=0){ e.state='patrol'; e.arrived=false; e.path=null; e.wait=R(); } }
@@ -1754,7 +1763,7 @@ function updMonsters(dt){ let budget=3; const TH=mpTH(), pA=TH.alive, ph=TH.h;
       else { const c=e.path[e.pi]; if(navBlock[c])e.path=null; else { const ax=cellX(c)-e.x, az=cellZ(c)-e.z, al=Math.hypot(ax,az); if(al<0.12)e.pi++; else { mvx=ax/al; mvz=az/al; } } }
       spd=e.rush?e.speed:e.speed*((e.state!=='patrol'&&!e.arrived)?0.6:0.4); }
     { let k=1; if(e.slowT>0)k=e.type==='giant'?0.75:0.5; if(e.freezeT>0)k=Math.min(k,0.6); spd*=k; }
-    if(mvx||mvz){ const nx=e.x+mvx*spd*dt, nz=e.z+mvz*spd*dt, c=cellOf(nx,nz); if(c>=0&&!navBlock[c]){ e.x=nx; e.z=nz; } else { const c0=cellOf(e.x,e.z); if(c0<0||navBlock[c0]){ const c2=nearestFree(c0); if(c2>=0){ e.x=cellX(c2); e.z=cellZ(c2); } } else e.path=null; } }
+    if(mvx||mvz){ if(!monStep(e,mvx,mvz,spd*dt))e.path=null; }
     for(const o of enemies){ if(o===e||o.dead)continue; const sx=e.x-o.x, sz=e.z-o.z, sd=sx*sx+sz*sz, mn=(e.rad+o.rad)*0.9; if(sd<mn*mn&&sd>1e-6){ const s=Math.sqrt(sd), nx=e.x+sx/s*dt*1.4, nz=e.z+sz/s*dt*1.4, c=cellOf(nx,nz); if(c>=0&&!navBlock[c]){ e.x=nx; e.z=nz; } } }
     const want=faceP?Math.atan2(-dx,-dz):((mvx||mvz)?Math.atan2(-mvx,-mvz):e.yaw); let da=want-e.yaw; while(da>Math.PI)da-=2*Math.PI; while(da<-Math.PI)da+=2*Math.PI; e.yaw+=da*Math.min(1,dt*(e.state==='chase'?9:4));
     const moving=!!(mvx||mvz); animMonster(e,dt,moving,e.state==='chase'); e.g.position.set(e.x,e.lift||0,e.z); e.g.rotation.y=e.yaw;
