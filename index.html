@@ -920,6 +920,9 @@ function lampDirty(){ lampMesh.instanceMatrix.needsUpdate=true; if(lampMesh.inst
 /* lamp odds: green 63% / yellow 22% / red 15% (single player and PvP) */
 const LAMP_G=0.63, LAMP_Y=0.22;
 function lampRoll(){ const r=R(); return r<LAMP_G?'g':r<LAMP_G+LAMP_Y?'y':'r'; }
+/* every new level re-rolls all lamps and forgets which machines were serviced, so red / yellow machines never run out (the one being worked on is left alone) */
+function lampReroll(){ const X=S.hx, busy=X&&X.op?X.op.m:null; for(const m of machines){ if(m===busy)continue; m.lampC=lampRoll(); m.serviced=false; m.opProg=0; m.fixT=0; m.beepT=undefined; }
+  if(H.on)syncLamps(); if(MP.on&&MP.host)mpSend({t:'lamps',c:machines.map(m=>m.lampC).join('')}); }
 function syncLamps(){ if(!lampMesh)return; H.blink.length=0; machines.forEach((m,i)=>{ m._lampOn=m.present&&!m.exploded; m._lit=true; if(m._lampOn&&(m.lampC==='r'||m.burn>=0))H.blink.push(i); setLampInst(i,true); }); lampDirty(); H.lampT=0; }
 function horrorFx(dt){ const t=S.gameTime;
   if(lampMesh&&H.blink.length){ let ch=false; for(const i of H.blink){ const m=machines[i], on=m.burn>=0?((t*5)%1<0.5):(((t+m.seed0)%1.6)<0.95); if(on!==m._lit){ m._lit=on; setLampInst(i,on); ch=true; } } if(ch)lampDirty(); }
@@ -1771,7 +1774,7 @@ function updMonsters(dt){ let budget=3; const TH=mpTH(), pA=TH.alive, ph=TH.h;
     if(moving&&e.state==='chase'&&d<16){ e.stepT-=dt; if(e.stepT<=0){ e.stepT=e.MT.step; hVoice('step',e.x,0.1,e.z,e.type); } } } }
 
 /* ---- levels ---- */
-function horrorLevel(n){ pfEv('level',{n}); S.level=n; S.lvState='play'; refreshMachines(); navRebuild(); placeHorrorItems(); flow(P.x,P.z);
+function horrorLevel(n){ pfEv('level',{n}); S.level=n; S.lvState='play'; refreshMachines(); lampReroll(); navRebuild(); placeHorrorItems(); flow(P.x,P.z);
   const types=[], sp=n%10===0?'竄行群':n%5===0?'巨大型':null, base=monCount(n);
   if(sp==='竄行群'){ for(let i=0;i<base;i++)types.push('crawler'); }
   else if(sp==='巨大型'){ const cnt=Math.ceil(base*0.6), gi=Math.min(cnt,Math.max(2,Math.floor(n/5)+1)); for(let i=0;i<cnt;i++)types.push(i<gi?'giant':'normal'); }
@@ -2578,7 +2581,7 @@ function mpHzMsg(d){ const t=d.t;
   if(t==='rstart'){ if(!MP.host)mpRoundApply(d); return; }
   if(t==='rend'){ if(!MP.host)mpRoundEndApply(d); return; }
   if(t==='mend'){ if(!MP.host)mpEndMatch(d,null); return; }
-  if(t==='lamps'){ if(!MP.host){ machines.forEach((m,i)=>{ m.lampC=d.c[i]||'g'; }); syncLamps(); } return; }
+  if(t==='lamps'){ if(!MP.host){ const busy=S.hx&&S.hx.op?S.hx.op.m:null; machines.forEach((m,i)=>{ if(m===busy)return; m.lampC=d.c[i]||'g'; m.serviced=false; m.opProg=0; m.fixT=0; m.beepT=undefined; }); syncLamps(); } return; }
   if(t==='hit'){ if(!MP.host)return; const e=mpFindN(d.id); if(!e||e.dead)return; hurtMonster(e,d.d); mpMonFxApply(e,d.fx); return; }
   if(t==='stunAll'){ if(!MP.host)return; for(const e of enemies)if(e.horror&&!e.zp&&!e.dead){ e.stunT=Math.max(e.stunT||0,STUN_T); e.atk=0; } return; }
   if(t==='zhit'){ zHit(d); return; }
